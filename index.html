@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f8f6">
+  <title>DEADLINE 24｜24 小时愿望契约</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="src/tasks.js"></script>
+  <script defer src="src/wishes.js"></script>
+  <script defer src="src/contract.js"></script>
+  <script defer src="src/assessment.js"></script>
+  <script defer src="src/example-assessment.js"></script>
+  <script defer src="src/deepseek.js"></script>
+  <script defer src="src/ai.js"></script>
+  <script defer src="src/theme.js"></script>
+  <script defer src="src/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand"><span aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M3 11a9 9 0 1 0 3-6M3 3v5h5M12 7v5l4 2"/></svg></span> Deadline<b>24</b></span>
+    <nav aria-label="本机设置">
+<button class="quiet" data-action="history"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M3 12a9 9 0 1 0 3-6L3 9m0-5v5h5m4-2v5l3 2"/></svg>历史</button><button class="quiet" data-action="settings"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M4 7h5m4 0h7M4 17h9m4 0h3M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>设置</button></nav>
+  </header>
+  <div id="demo" hidden></div>
+  <p class="notice" id="feedback" role="status" hidden></p>
+  <main id="screen"></main>
+  <footer><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>记录仅保存在本机浏览器</footer>
+  <dialog id="preferences" aria-labelledby="preferences-title">
+    <h2 id="preferences-title">设置</h2>
+    <section class="fold" aria-labelledby="ai-title">
+      <h3 id="ai-title">AI 接入 · DeepSeek</h3>
+      <p id="ai-status" role="status">示例模式（无需 Key） · 示例，不是实时 AI</p>
+      <fieldset id="ai-modes" hidden><legend>评估方式</legend>
+        <label><input type="radio" name="ai-mode" value="example" checked> 示例模式（无需 Key）</label>
+        <label><input type="radio" name="ai-mode" value="own"> 使用自己的 Key</label>
+      </fieldset>
+      <form id="ai-connect" method="post" class="stack" hidden autocomplete="off">
+        <label>DeepSeek 模型 <select name="model"></select></label>
+        <label>API Key <input name="credential" type="password" maxlength="192" required autocomplete="off" spellcheck="false"></label>
+        <p id="ai-disclosure" class="small">为生成建议，你的 Key 和本次愿望会经本站后端转发给所选模型服务；本站不保存 Key。调用消耗你在该平台的额度。启用本身不调用模型，刷新后需要重新输入。</p>
+        <p class="small"><a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">DeepSeek 官方获取 Key</a> · <a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener noreferrer">模型与计费</a></p>
+        <button>启用 AI</button>
+      </form>
+      <button id="ai-clear" class="secondary" type="button" hidden>断开并清除</button>
+    </section>
+    <button class="secondary" id="appearance">切换外观主题</button>
+    <label class="option"><input type="checkbox" id="sound"> 阶段提醒音</label>
+    <button type="button" class="secondary" id="notifications">开启浏览器通知</button>
+    <p class="small">站内提醒始终开启。浏览器通知需要授权，关闭页面后可能收不到。</p>
+    <form method="dialog"><button class="quiet">关闭</button></form>
+  </dialog>
+  <dialog id="history" aria-labelledby="history-title"><h2 id="history-title">历史契约</h2><div id="history-list"></div><form method="dialog"><button class="quiet">关闭</button></form></dialog>
+  <dialog id="checkpoint" aria-labelledby="checkpoint-title"><div id="checkpoint-content"></div></dialog>
+  <div popover id="palette">
+    <fieldset><legend>选择主题</legend>
+      <label><input type="radio" name="theme" value="minimal" checked><i></i>深空</label>
+      <label><input type="radio" name="theme" value="prism"><i></i>星砂棱镜</label>
+      <label><input type="radio" name="theme" value="bloom"><i></i>花开日程</label>
+      <label><input type="radio" name="theme" value="night"><i></i>午夜契约</label>
+      <label><input type="radio" name="theme" value="ink"><i></i>丹顶云间</label>
+      <label><input type="radio" name="theme" value="presentation"><i></i>山湖晨光</label>
+      <label><input type="radio" name="theme" value="pixel"><i></i>粉色游戏机</label>
+    </fieldset>
+  </div>
+</body>
+</html>
