@@ -194,7 +194,14 @@
   }
 
   function changesBetween(before, after, records) {
-    const group = (plan) => Map.groupBy(plan.slots, (entry) => entry.id);
+    const group = (plan) => {
+      const byId = new Map();
+      for (const slot of plan.slots) {
+        if (!byId.has(slot.id)) byId.set(slot.id, []);
+        byId.get(slot.id).push(slot);
+      }
+      return byId;
+    };
     const old = group(before);
     const next = group(after);
     return [...new Set([...old.keys(), ...next.keys()])].filter((id) => !records[id] &&

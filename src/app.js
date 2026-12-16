@@ -1,5 +1,10 @@
 (() => {
   'use strict';
+  if (!['DeadlineTasks', 'DeadlineContract', 'DeadlineWishes', 'DeadlineAssessment', 'DeadlineExamples',
+    'DeadlineDeepSeek', 'DeadlineAI', 'DeadlineStorage'].every(name => globalThis[name])) {
+    document.getElementById('screen').textContent = '加载失败，请检查 src 中的脚本是否齐全，然后重新打开页面。';
+    return;
+  }
   const { MIN, DAY, DEFAULT_HABITS, localValue, wallTime, deadlineOf, protectTime,
     fillGaps, planContract, changesBetween, contractPhase } = DeadlineContract;
   const { assessWish } = DeadlineWishes;
@@ -9,18 +14,19 @@
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g,
     (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const demo = new URLSearchParams(location.search).get('demo') === '1';
-  const defaultClock = Date.parse('2026-12-13T19:30:00+08:00');
   const zone = demo ? 'Asia/Shanghai' : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const storageKey = 'deadline24.contract.v1' + (demo ? '.demo' : '');
   const labels = { sleep: '睡眠', meal: '用餐', busy: '已有安排', free: '空档', task: '任务', done: '已完成' };
   const outcomes = { complete: '完成', partial: '部分完成', incomplete: '未完成', cancelled: '已取消' };
-  const loaded = { active: null, history: [], sound: false, notify: false, clock: defaultClock };
-  let state = { ...loaded };
+  let state = DeadlineStorage.empty();
   let storageIssue = false;
-  try {
-    const stored = JSON.parse(localStorage.getItem(storageKey));
-    if (Array.isArray(stored?.history)) state = { ...loaded, ...stored };
-  } catch { storageIssue = true; }
+  let snapshot = null;
+  let blocked = false;
+  try { snapshot = localStorage.getItem(storageKey); } catch { storageIssue = true; }
+  if (snapshot !== null) {
+    try { state = DeadlineStorage.restore(snapshot); }
+    catch { blocked = true; }
+  }
   const now = () => demo ? state.clock : Date.now();
   const active = () => state.active;
   const when = (at, c = active()) => localValue(at, c.zone).replace('T', ' ');
@@ -36,15 +42,94 @@
   let evaluating;
   let assessmentError = '';
 
-  function feedback(message = '') {
-    $('feedback').textContent = message || (storageIssue ? '本地存储不可用，关闭后可能无法恢复。' : '');
-    $('feedback').hidden = !$('feedback').textContent;
+  function feedback(message = '', error = false) {
+    const box = $('feedback');
+    box.setAttribute('role', error || storageIssue ? 'alert' : 'status');
+    box.textContent = storageIssue ? '未能保存到本机。关闭前请在设置中导出备份。' : message;
+    box.hidden = !box.textContent;
+  }
+  function persist(next) {
+    const raw = JSON.stringify(next);
+    localStorage.setItem(storageKey, raw);
+    snapshot = raw;
+    storageIssue = false;
   }
   function save(message) {
-    try { localStorage.setItem(storageKey, JSON.stringify(state)); }
-    catch { storageIssue = true; }
+    if (blocked) return;
+    try { persist(state); } catch { storageIssue = true; }
     feedback(message);
   }
+  function download(raw, name) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+    link.download = 'deadline24-' + (demo ? 'demo-' : '') + name + '-' + Date.now() + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  }
+  function recovery() {
+    blocked = true;
+    document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+    document.querySelector('.topbar nav').hidden = true;
+    $('demo').hidden = true;
+    document.body.dataset.phase = 'recovery';
+    $('screen').innerHTML = `<section class="sheet">
+      <h1>无法打开本地契约</h1>
+      <p role="alert">已暂停自动更新。请先下载原始记录，保留一份副本。原始文件可能需要修复后才能使用。</p>
+      <button id="raw-backup">下载原始记录</button>
+      <button class="secondary" id="recover-history" hidden>保留历史并清除当前契约</button>
+      <button class="quiet" id="reset-storage">重置${demo ? '演示' : '正式'}记录</button>
+    </section>`;
+    const raw = snapshot ?? JSON.stringify(state);
+    $('raw-backup').onclick = () => download(raw, 'raw');
+    function reset(next) {
+      if (!window.confirm(next ? '清除当前契约并保留历史？' : '清除本模式下全部契约和历史？此操作无法撤销。')) return;
+      try {
+        if (localStorage.getItem(storageKey) !== snapshot) { location.reload(); return; }
+        if (next) persist(next);
+        else localStorage.removeItem(storageKey);
+        location.reload();
+      } catch { feedback('浏览器禁止写入，请保存原始记录。', true); }
+    }
+    $('reset-storage').onclick = () => reset(null);
+    try {
+      const next = DeadlineStorage.restore(JSON.stringify({ ...JSON.parse(raw), active: null }));
+      if (next.history.length) {
+        $('recover-history').hidden = false;
+        $('recover-history').onclick = () => reset(next);
+      }
+    } catch { /* An unreadable history is never silently discarded. */ }
+  }
+  $('storage-location').textContent = (demo ? '演示记录 · ' : '正式记录 · ') +
+    (location.protocol === 'file:' ? '本地文件' : location.origin) + '。本地文件与不同网站的记录互相独立。';
+  $('export-data').onclick = () => download(DeadlineStorage.backup(state, demo), 'backup');
+  $('import-data').onclick = () => $('backup-file').click();
+  $('backup-file').onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    const status = $('backup-status');
+    status.setAttribute('role', 'alert');
+    try {
+      if (file.size > 20 * 1024 * 1024) throw new Error('备份超过 20 MB。');
+      const raw = await file.text();
+      if (blocked || !$('preferences').open) return;
+      assertNoCredential(raw);
+      const result = DeadlineStorage.merge(state, raw, demo);
+      const description = (result.conflict ? '本机已有契约，将跳过备份中的当前契约。' : '') +
+        (result.resume ? '将恢复当前契约并保留原截止时间。' : '');
+      if (!result.count && !result.resume) { status.textContent = description + '没有可新增的记录。'; return; }
+      if (!window.confirm(description + '确认导入 ' + result.count + ' 条新历史？')) return;
+      if (localStorage.getItem(storageKey) !== snapshot) throw new Error('其他页面已修改记录，请刷新后再导入。');
+      persist(result.state);
+      state = result.state;
+      status.setAttribute('role', 'status');
+      status.textContent = '已新增 ' + result.count + ' 条历史。' + (result.resume ? '已恢复契约。' : '');
+      if (result.resume) render(true);
+    } catch (error) {
+      status.textContent = error instanceof SyntaxError || error instanceof RangeError ? '无法读取备份，请检查文件内容。' :
+        error instanceof DOMException ? '无法读取或保存备份，请检查浏览器权限与剩余空间。' : error.message;
+    }
+  };
   function replan(c, initial = false) {
     const next = planContract(c, { now: now() });
     c.changes = initial ? [] : changesBetween(c.plan, next, c.records).filter(({ id }) => taskById(id, c));
@@ -73,7 +158,7 @@
     if (evaluating === c) return;
     const start = now();
     const remaining = Math.floor((deadlineOf(c) - start) / MIN);
-    if (remaining < 1) { feedback('剩余不足 1 分钟，无法重新生成草案。'); return; }
+    if (remaining < 1) { feedback('剩余不足 1 分钟，无法重新生成草案。', true); return; }
     const windows = fillGaps(start, deadlineOf(c), protectTime(c)).filter((entry) => entry.kind === 'free')
       .map((entry) => [Math.ceil((entry.start - start) / MIN), Math.floor((entry.end - start) / MIN)])
       .filter(([from, to]) => to > from);
@@ -83,9 +168,9 @@
     save(); render(true);
     try {
       const draft = await DeadlineAI.assess({ wish: c.wish, answer: c.assessmentAnswer ?? '', remaining, windows });
-      if (active() === c) {
+      if (active() === c && !blocked) {
         c.assessment = { ...toAssessment(draft), source: 'model', provider: 'deepseek' };
-        save();
+        save(draft.question ? '请补充一条信息。' : 'DeepSeek 已生成草案，请核对内容。');
       }
     } catch (error) {
       if (active() === c) assessmentError = error.message;
@@ -152,7 +237,7 @@
     return `<section class="sheet">
       ${baseHeader('愿望评估', a.pending ? busy ? '正在拟定交付草案' : '还没有取得草案' : a.question ? '先说清这一步' : names[a.kind], c.wish)}
       <p class="clock-label">最晚 ${when(deadlineOf(c))} · ${esc(c.zone)}</p>
-      ${a.pending ? busy ? '<p role="status">正在等待 DeepSeek 回复…</p>' : `<p role="alert">${esc(assessmentError || '可重新启用 AI 后重试，或查看示例。')}</p>
+      ${a.pending ? busy ? '<div class="stack" role="status"><progress aria-label="正在等待 DeepSeek 回复"></progress><button disabled>正在等待 DeepSeek 回复…</button></div>' : `<p role="alert">${esc(assessmentError || '可重新启用 AI 后重试，或查看示例。')}</p>
         <div class="actions"><button data-action="retry-ai">重试 AI</button><button class="secondary" data-action="use-example">改用示例</button></div>`
         : `<p class="small">${source}</p>` + (a.question ? `<form class="stack" data-form="clarify"><label for="answer">${esc(a.question)}</label>
         <textarea id="answer" name="answer" maxlength="240" required rows="3"></textarea><button>查看评估</button></form>`
@@ -177,7 +262,7 @@
   }
   function habitsForm(c) {
     const [morning, midday, evening] = c.habits.meals;
-    const clock = (label, name, value) => `<label>${label}<input type="time" name="${name}" required value="${value}"></label>`;
+    const clock = (label, name, value) => `<label>${label}<input type="time" name="${name}" required value="${esc(value)}"></label>`;
     return `<details class="fold"><summary>调整作息和已有安排</summary>
       <form data-form="habits" class="stack">
         <div class="fields">${clock('入睡', 'sleep', c.habits.sleep)}${clock('起床', 'wake', c.habits.wake)}</div>
@@ -197,7 +282,7 @@
     if (!c.plan?.unscheduled.length) return '';
     return `<div class="risk"><strong>当前排不下</strong><p>${c.plan.unscheduled.map((id) =>
       esc(taskById(id, c).name) + (c.plan.remaining?.[id] ? '（差 ' + c.plan.remaining[id] + ' 分钟）' : '')).join('、')}</p>
-      ${(c.plan.pinIssues ?? []).map(({ id, at, reason }) => `<p>${esc(taskById(id, c).name)} · ${when(at)} · ${reason}</p>`).join('')}
+      ${(c.plan.pinIssues ?? []).map(({ id, at, reason }) => `<p>${esc(taskById(id, c).name)} · ${when(at)} · ${esc(reason)}</p>`).join('')}
       <p class="small">可缩小交付范围，或检查任务时长与指定时间。截止时间和休息时段保持不变。</p></div>`;
   }
   function changes(c) {
@@ -314,8 +399,8 @@
         <g transform="rotate(-90 120 120)">${lines.join('')}</g>
         <circle class="hand" cx="${120 + R * Math.sin(angle)}" cy="${120 - R * Math.cos(angle)}" r="5.5"/>
       </svg>
-      <div class="timer-label"><span>契约剩余</span><strong id="countdown">${countdown(c)}</strong>
-        <span>${when(deadlineOf(c))} 截止</span></div></div>`;
+      <div class="timer-label"><span>契约剩余</span><strong id="countdown" role="timer" aria-live="off">${countdown(c)}</strong>
+        <time datetime="${new Date(deadlineOf(c)).toISOString()}">${when(deadlineOf(c))} 截止</time></div></div>`;
   }
   function countdown(c) {
     const seconds = Math.max(0, Math.ceil((deadlineOf(c) - now()) / 1000));
@@ -380,27 +465,11 @@
   }
   function summary(c) {
     return `<section class="home centered">
-      <div class="dial" aria-hidden="true">
-        <svg viewBox="-200 -200 400 400">
-          ${Array.from({ length: 60 }, (_, i) =>
-            `<path transform="rotate(${i * 6})" d="M0 -181v${i % 5 ? 8 : 19}" stroke="${i % 5 ? '#a7a7a3' : '#20201f'}" stroke-width="${i % 5 ? 1.6 : 4}"/>`).join('')}
-          ${Array.from({ length: 12 }, (_, i) =>
-            `<text x="${137 * Math.sin(i * Math.PI / 6)}" y="${8 - 137 * Math.cos(i * Math.PI / 6)}">${i || 12}</text>`).join('')}
-          <text class="dial-title" y="-65">DEADLINE</text>
-          <text id="dial-time" y="82"></text>
-          <g stroke="#212120" stroke-linecap="round">
-            <path id="hour" d="M0 12V-91" stroke-width="11"/>
-            <path id="minute" d="M0 14V-151" stroke-width="7"/>
-          </g>
-          <path id="second" d="M0 35V-165" stroke="#ff5023" stroke-width="2.4"/>
-          <circle r="9" fill="#ff5023"/><circle r="3" fill="#222"/>
-        </svg>
-      </div>
       <div class="invitation">
       <div class="duration" aria-hidden="true">24:00:00</div><div class="finish-symbol" aria-hidden="true">✓</div>
       ${baseHeader('已保存验收', outcomes[c.outcome], c.assessment.output)}
       <p class="sub">想开启下一份 24 小时契约吗？</p>
-      <button data-action="new">开启下一份</button></section>`;
+      <button data-action="new">开启下一份</button></div></section>`;
   }
   function expiredDraft() {
     return `<section class="sheet">${baseHeader('本次时间已结束', '愿望还未确认')}
@@ -408,17 +477,24 @@
       <button data-action="new">重新许愿</button></section>`;
   }
   function render(force = false) {
+    if (blocked) return;
+    try { renderScreen(force); }
+    catch { recovery(); }
+  }
+  function renderScreen(force) {
     const c = active();
     const phase = c ? c.outcome ? 'saved' : !c.confirmed && now() >= deadlineOf(c) ? 'expired' : contractPhase(c, now()) : 'home';
     const stage = phase === 'active' ? currentStage(c) : null;
     const key = [phase, stage?.start, stage?.id, c?.paused, phase === 'active' ? eligible(c).length : ''].join('|');
     if (force || key !== renderKey) {
+      const habitsOpen = document.querySelector('[data-form="habits"]')?.closest('details').open;
       const timelineOpen = document.querySelector('.timeline-fold')?.open;
       if (phase !== 'active' && phase !== 'draft' && $('checkpoint').open) $('checkpoint').close();
       const screens = { home, assess: assessment, draft: draftScreen, active: execute, review, saved: summary, expired: expiredDraft };
       document.body.dataset.phase = phase;
       if (renderKey && renderKey.split('|')[0] !== phase) window.scrollTo(0, 0);
       $('screen').innerHTML = screens[phase](c);
+      if (habitsOpen && phase === 'draft') document.querySelector('[data-form="habits"]').closest('details').open = true;
       if (timelineOpen && phase === 'active') document.querySelector('.timeline-fold').open = true;
       renderKey = key;
     }
@@ -458,8 +534,7 @@
     if (ended.length) {
       if (document.querySelector('dialog[open]')) return;
       c.acknowledged = ended.at(-1).end;
-      try { localStorage.setItem(storageKey, JSON.stringify(state)); }
-      catch { storageIssue = true; }
+      save();
       openTask(ended.at(-1).id, false, ended.at(-1).start, ended.length);
       signal('这一步完成了吗？', titleOf(ended.at(-1)));
     } else if (updated && stage?.kind === 'task') {
@@ -492,8 +567,8 @@
     if (!$('checkpoint').open) $('checkpoint').showModal();
   }
   function history() {
-    $('history-list').innerHTML = state.history.length ? state.history.map((c) => `<details class="fold">
-      <summary>${esc(c.wish)} · ${outcomes[c.outcome]}</summary>${review(c, true)}<button class="quiet" data-action="remove-history" data-start="${c.start}">删除记录</button></details>`).join('')
+    $('history-list').innerHTML = state.history.length ? state.history.map((c, index) => `<details class="fold">
+      <summary>${esc(c.wish)} · ${outcomes[c.outcome]}</summary>${review(c, true)}<button class="quiet" data-action="remove-history" data-index="${index}">删除记录</button></details>`).join('')
       : '<p class="small">这里会保存这台设备上的验收结果。</p>';
     if (!$('history').open) $('history').showModal();
   }
@@ -601,6 +676,7 @@
       const slot = slotFor(c, task.id, checkpointStart);
       if (!slot || now() < slot.start) throw new Error('这一步尚未开始。');
       if (task.requires.some((id) => !c.records[id])) throw new Error('请先检查前置步骤是否完成。');
+      assertNoCredential(form.note.value);
       const record = { at: now(), start: slot.start, end: Math.min(now(), slot.end), note: form.note.value.trim() };
       const minutes = duration(slot);
       if (minutes < task.minutes) {
@@ -626,7 +702,7 @@
     idea(button) { fillWish(ideas[button.dataset.index][1]); },
     settings() {
       $('sound').checked = state.sound;
-      $('notifications').textContent = state.notify ? '关闭浏览器通知' : '开启浏览器通知';
+      updateNotifications();
       $('preferences').showModal();
       DeadlineAI.discover();
     },
@@ -690,14 +766,14 @@
       if (c.confirmed && now() < deadlineOf(c) && c.phase !== 'review') {
         state.history.unshift({ ...c, outcome: 'cancelled', finishedAt: now() });
       }
+      if (evaluating === c) DeadlineAI.cancel();
       actions.new();
       if (!c.confirmed) fillWish(c.wish);
     },
     'remove-history'(button) {
       if (!window.confirm('确认删除这条本机历史？')) return;
-      const start = Number(button.dataset.start);
-      state.history = state.history.filter((c) => c.start !== start);
-      if (active()?.outcome && active().start === start) state.active = null;
+      const [removed] = state.history.splice(Number(button.dataset.index), 1);
+      if (active()?.outcome && JSON.stringify(active()) === JSON.stringify(removed)) state.active = null;
       save(); history(); render(true);
     },
   };
@@ -714,7 +790,7 @@
           modal.prepend(warning);
         }
         warning.textContent = error.message;
-      } else feedback(error.message);
+      } else feedback(error.message, true);
     }
   }
   $('checkpoint').addEventListener('close', () => $('checkpoint').querySelector('.inline-error')?.remove());
@@ -732,13 +808,19 @@
   });
   document.addEventListener('click', (event) => {
     const button = event.target.closest('[data-action]');
-    if (button) safely(() => actions[button.dataset.action](button, active()));
+    if (button && !blocked) safely(() => {
+      if (!Object.hasOwn(actions, button.dataset.action)) throw new Error('未知操作，请刷新页面。');
+      actions[button.dataset.action](button, active());
+    });
   });
   document.addEventListener('submit', (event) => {
     const form = event.target;
     if (!form.dataset.form) return;
     event.preventDefault();
-    safely(() => forms[form.dataset.form](form.elements, active()));
+    if (!blocked) safely(() => {
+      if (!Object.hasOwn(forms, form.dataset.form)) throw new Error('未知表单，请刷新页面。');
+      forms[form.dataset.form](form.elements, active());
+    });
   });
   $('sound').addEventListener('change', async (event) => {
     state.sound = event.target.checked;
@@ -752,14 +834,25 @@
       try { audio = new AudioContext(); audio.resume().catch(() => {}); } catch { /* Optional sound. */ }
     }
   });
+  function updateNotifications() {
+    const button = $('notifications');
+    const supported = 'Notification' in window && typeof Notification.requestPermission === 'function';
+    const permission = supported ? Notification.permission : 'unavailable';
+    button.disabled = !supported || permission === 'denied';
+    button.textContent = !supported ? '此浏览器不支持通知' :
+      permission === 'denied' ? '通知已被浏览器阻止' :
+      permission === 'granted' ? (state.notify ? '关闭浏览器通知' : '开启浏览器通知（已授权）') : '允许浏览器通知';
+    $('notification-help').textContent = (permission === 'denied' ? '如需开启，请先在浏览器的网站权限中允许通知。' : '') +
+      '提醒依赖页面运行。关闭页面后不会继续发送提醒。';
+  }
   $('notifications').addEventListener('click', async () => {
-    if (state.notify) state.notify = false;
-    else {
-      try { state.notify = 'Notification' in window && await Notification.requestPermission() === 'granted'; }
-      catch { state.notify = false; }
-    }
+    $('notifications').disabled = true;
+    try {
+      state.notify = Notification.permission === 'granted' ? !state.notify :
+        await Notification.requestPermission() === 'granted';
+    } catch { state.notify = false; }
     save();
-    $('notifications').textContent = state.notify ? '关闭浏览器通知' : '通知未开启，可继续使用站内提醒';
+    updateNotifications();
   });
   if (demo) {
     $('demo').hidden = false;
@@ -779,6 +872,7 @@
     } };
   }
   feedback();
+  if (blocked) { recovery(); return; }
   render();
   setInterval(() => render(), 500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });

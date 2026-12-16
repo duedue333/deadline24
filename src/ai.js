@@ -72,11 +72,12 @@
     if (!session) throw new Error('请先在设置中启用 AI，或选择使用示例。');
     const { key, model } = session;
     const controller = new AbortController();
+    const timeout = AbortSignal.timeout(25000);
     request = controller;
     try {
       const response = await fetch(direct ? 'https://api.deepseek.com/chat/completions' : './api/assess-wish', {
         credentials: 'omit', referrerPolicy: 'no-referrer', method: 'POST', redirect: 'error',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(23000)]), cache: 'no-store',
+        signal: AbortSignal.any([controller.signal, timeout]), cache: 'no-store',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
         body: direct ? DeadlineDeepSeek.payload({ ...context, model }) : JSON.stringify({ ...context, model }),
       }).catch((error) => {
@@ -84,6 +85,7 @@
           controller.signal.aborted ? 'AI 接入已断开。可以重新启用或使用示例。' : messages.provider);
       });
       const result = await response.json().catch(() => ({}));
+      if (timeout.aborted) throw new Error(messages.timeout);
       if (controller.signal.aborted) throw new Error('请求已中断，请重试。');
       if (direct) {
         const codes = { 401: 'invalid_key', 402: 'quota', 403: 'permission', 429: 'provider_rate' };
@@ -102,6 +104,6 @@
       if (request === controller) request = undefined;
     }
   }
-  globalThis.DeadlineAI = { discover, assess, enabled: () => Boolean(session),
+  globalThis.DeadlineAI = { discover, assess, cancel: () => request?.abort(), enabled: () => Boolean(session),
     containsCredential: (value) => (session && value.includes(session.key)) || /\bsk-[A-Za-z0-9_-]{12,}/.test(value) };
 })();
